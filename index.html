@@ -1,0 +1,994 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Mosquito Game</title>
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#fff;font-family:Arial,sans-serif;touch-action:none}
+#wrap{width:100%;height:100dvh;display:flex;flex-direction:column;max-width:900px;margin:auto}
+#topbar{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:2px solid #111;gap:5px}
+#scoreBox{font-size:18px;font-weight:900}
+#scoreBox span{color:#e11d48}
+#levelBox{font-size:14px;background:#111;color:white;padding:7px 11px;border-radius:20px}
+.btn{border:2px solid #111;background:white;padding:8px 12px;border-radius:10px;font-weight:800;font-size:15px}
+#gameWrap{flex:1;position:relative;overflow:hidden;min-height:0}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#111;color:white;padding:8px 12px;border-radius:20px;font-size:12px;white-space:nowrap;pointer-events:none;z-index:5}
+#bottom{padding:10px;text-align:center;font-size:13px;border-top:2px solid #111}
+#status{font-weight:900}
+.overlay{position:absolute;inset:0;background:rgba(255,255,255,.95);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;z-index:20;padding:18px}
+.overlay.show{display:flex}
+.overlay h1{font-size:29px}
+.overlay p{font-size:15px;color:#444;line-height:1.5}
+.bigBtn{background:#111;color:white;border:0;padding:13px 24px;border-radius:12px;font-size:18px;font-weight:900}
+#toast{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);font-size:28px;font-weight:900;color:#e11d48;opacity:0;pointer-events:none;z-index:15}
+#levelOverlay{background:rgba(0,0,0,.92);z-index:30}
+#levelOverlay h1{color:white}
+#levelOverlay p{color:#ddd}
+
+/* SQUARE VIDEO */
+#modiVideo{
+width:min(78vw,400px);
+height:min(78vw,400px);
+max-width:400px;
+max-height:45vh;
+aspect-ratio:1/1;
+object-fit:contain;
+background:#000;
+border:3px solid white;
+border-radius:16px;
+touch-action:auto;
+}
+
+#nextLevelBtn{background:#e11d48;color:white;border:0;padding:15px 32px;border-radius:14px;font-size:20px;font-weight:900}
+</style>
+</head>
+
+<body>
+<div id="wrap">
+
+<div id="topbar">
+ <div id="scoreBox">
+ SCORE: <span id="score">0</span> |
+ HIT: <span id="hitsInLevel">0</span>/5
+ </div>
+ <div id="levelBox">LEVEL <span id="level">1</span></div>
+ <div style="display:flex;gap:6px">
+  <button class="btn" id="pauseBtn">Pause</button>
+  <button class="btn" id="restartBtn">Restart</button>
+ </div>
+</div>
+
+<div id="gameWrap">
+ <canvas id="game"></canvas>
+
+ <div id="hint">HOLD + DRAG to Aim - RELEASE to Fire 1 Drop</div>
+ <div id="toast">HIT +10</div>
+
+ <div class="overlay" id="startOverlay">
+  <h1>Mosquito Shooter</h1>
+  <p>
+   3D Bed - Bottom Middle<br>
+   Real Face on Pillow<br>
+   Mosquito Moves Left and Right<br>
+   Hold + Drag to Aim<br>
+   Release to Fire<br>
+   5 Hits = Level Complete
+  </p>
+  <button class="bigBtn" id="startBtn">START GAME</button>
+ </div>
+
+ <div class="overlay" id="pauseOverlay">
+  <h1>Paused</h1>
+  <button class="bigBtn" id="resumeBtn">RESUME</button>
+ </div>
+
+ <div class="overlay" id="levelOverlay">
+  <h1>LEVEL <span id="completedLevel">1</span> COMPLETE</h1>
+
+  <video id="modiVideo" controls playsinline preload="auto">
+   <source src="modi.mp4" type="video/mp4">
+   Your browser does not support video.
+  </video>
+
+  <p>Great! 5 mosquitoes down!</p>
+  <button id="nextLevelBtn">NEXT LEVEL</button>
+ </div>
+</div>
+
+<div id="bottom">
+ <span id="status">Touch and Hold to Aim</span><br>
+ On Hit - Only MC Plays Clear
+</div>
+
+</div>
+
+<script>
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+
+const scoreEl=document.getElementById('score');
+const levelEl=document.getElementById('level');
+const hitsEl=document.getElementById('hitsInLevel');
+const statusEl=document.getElementById('status');
+const hintEl=document.getElementById('hint');
+const toastEl=document.getElementById('toast');
+
+const simpleAudio=new Audio('simple.mp3');
+const hitAudio=new Audio('hit.mp3');
+const mcAudio=new Audio('mc.mp3');
+const gunAudio=new Audio('gun.mp3');
+
+simpleAudio.loop=true;
+simpleAudio.volume=.5;
+
+mcAudio.volume=1;
+hitAudio.volume=1;
+gunAudio.volume=1;
+
+const allMP3=[
+ simpleAudio,
+ hitAudio,
+ mcAudio,
+ gunAudio
+];
+
+const modiVideo=document.getElementById('modiVideo');
+modiVideo.volume=1;
+modiVideo.playsInline=true;
+
+let mcPlaying=false;
+let mp4Playing=false;
+
+let gameStarted=false;
+let paused=false;
+let levelComplete=false;
+
+function stopAllMP3(){
+ allMP3.forEach(audio=>{
+  audio.pause();
+  audio.currentTime=0;
+ });
+ mcPlaying=false;
+}
+
+function stopBackground(){
+ simpleAudio.pause();
+}
+
+function playSimple(){
+ if(mp4Playing||mcPlaying||paused||levelComplete)return;
+ simpleAudio.play().catch(()=>{});
+}
+
+function playGun(){
+ if(mp4Playing||mcPlaying)return;
+ gunAudio.currentTime=0;
+ gunAudio.play().catch(()=>{});
+}
+
+function playHit(){
+ if(mp4Playing||mcPlaying)return;
+ hitAudio.currentTime=0;
+ hitAudio.play().catch(()=>{});
+}
+
+function playMc(){
+ if(mp4Playing)return;
+
+ stopAllMP3();
+ mcPlaying=true;
+
+ mcAudio.currentTime=0;
+ mcAudio.play().catch(()=>{
+  mcPlaying=false;
+ });
+}
+
+mcAudio.onended=function(){
+ mcPlaying=false;
+ if(gameStarted&&!paused&&!levelComplete&&!mp4Playing){
+  playSimple();
+ }
+};
+
+/* MP4 VIDEO CONTROL */
+
+function playModi(){
+ stopAllMP3();
+
+ mp4Playing=true;
+ modiVideo.pause();
+ modiVideo.currentTime=0;
+ modiVideo.muted=false;
+ modiVideo.volume=1;
+
+ modiVideo.play().catch(()=>{
+  // If autoplay is blocked, user can press video play.
+ });
+}
+
+function stopModi(){
+ modiVideo.pause();
+ modiVideo.currentTime=0;
+ mp4Playing=false;
+}
+
+modiVideo.onplay=function(){
+ mp4Playing=true;
+ stopAllMP3();
+};
+
+modiVideo.onended=function(){
+ mp4Playing=false;
+
+ // Do not restart music here.
+ // Level remains paused until NEXT LEVEL.
+};
+
+modiVideo.onerror=function(){
+ mp4Playing=false;
+ console.log('Unable to load modi.mp4');
+};
+
+/* FACE IMAGE AND BACKGROUND REMOVAL */
+
+const amitImg=new Image();
+let amitLoaded=false;
+let faceCanvas=null;
+
+amitImg.onload=function(){
+ removeImageBackground();
+};
+
+amitImg.src='amit.jpg';
+
+function removeImageBackground(){
+ const w=amitImg.naturalWidth;
+ const h=amitImg.naturalHeight;
+
+ if(!w||!h)return;
+
+ faceCanvas=document.createElement('canvas');
+ faceCanvas.width=w;
+ faceCanvas.height=h;
+
+ const fctx=faceCanvas.getContext('2d',{willReadFrequently:true});
+ fctx.drawImage(amitImg,0,0,w,h);
+
+ let img=fctx.getImageData(0,0,w,h);
+ let data=img.data;
+
+ // Estimate background from the four corners.
+ const corners=[
+  0,
+  (w-1)*4,
+  ((h-1)*w)*4,
+  (h*w-1)*4
+ ];
+
+ let bg=[0,0,0];
+
+ corners.forEach(i=>{
+  bg[0]+=data[i];
+  bg[1]+=data[i+1];
+  bg[2]+=data[i+2];
+ });
+
+ bg=bg.map(v=>v/4);
+
+ const visited=new Uint8Array(w*h);
+ const queue=new Int32Array(w*h);
+ let start=0,end=0;
+
+ function similar(i){
+  const p=i*4;
+  const dr=data[p]-bg[0];
+  const dg=data[p+1]-bg[1];
+  const db=data[p+2]-bg[2];
+
+  return Math.sqrt(dr*dr+dg*dg+db*db)<65;
+ }
+
+ // Start background removal from image edges.
+ for(let x=0;x<w;x++){
+  queue[end++]=x;
+  queue[end++]=(h-1)*w+x;
+ }
+ for(let y=0;y<h;y++){
+  queue[end++]=y*w;
+  queue[end++]=y*w+w-1;
+ }
+
+ while(start<end){
+  const i=queue[start++];
+
+  if(i<0||i>=w*h||visited[i])continue;
+  visited[i]=1;
+
+  if(!similar(i))continue;
+
+  data[i*4+3]=0;
+
+  const x=i%w;
+  const y=Math.floor(i/w);
+
+  if(x>0)queue[end++]=i-1;
+  if(x<w-1)queue[end++]=i+1;
+  if(y>0)queue[end++]=i-w;
+  if(y<h-1)queue[end++]=i+w;
+ }
+
+ fctx.putImageData(img,0,0);
+ amitLoaded=true;
+};
+
+/* GAME VARIABLES */
+
+let W=0,H=0,DPR=1,lastTime=0;
+
+let score=0,level=1,hitsInLevel=0;
+const HITS_TO_COMPLETE=5;
+
+let bullets=[];
+let particles=[];
+let hitFlash=0;
+let shake=0;
+
+let bed={x:0,y:0,w:0,h:0,depth:0};
+let head={x:0,y:0,r:0};
+
+let rightHandBase={x:0,y:0};
+let rightHand={x:0,y:0};
+
+let fireLine={
+ x:0,y:0,x1:0,y1:0,
+ x2:0,y2:0,tipX:0,tipY:0
+};
+
+let aim={x:300,y:200,tx:300,ty:200};
+
+let mosquito={
+ x:-60,y:120,dir:1,
+ baseSpeed:130,
+ wingPhase:0,
+ bobPhase:0,
+ baseY:120
+};
+
+let isHolding=false;
+let hasFiredThisHold=false;
+let handLoopTime=0;
+
+/* RESIZE */
+
+function resize(){
+ const r=canvas.parentElement.getBoundingClientRect();
+
+ DPR=Math.min(window.devicePixelRatio||1,2);
+ W=r.width;
+ H=r.height;
+
+ canvas.width=W*DPR;
+ canvas.height=H*DPR;
+ canvas.style.width=W+'px';
+ canvas.style.height=H+'px';
+
+ ctx.setTransform(DPR,0,0,DPR,0,0);
+
+ bed.w=Math.min(220,W*.56);
+ bed.h=38;
+ bed.depth=28;
+ bed.x=(W-bed.w)/2;
+ bed.y=H*.70;
+
+ head.r=bed.w*.135;
+ head.x=bed.x+bed.w*.21;
+ head.y=bed.y-bed.depth*.2+12;
+
+ rightHandBase.x=bed.x+bed.w*.52;
+ rightHandBase.y=bed.y+bed.h*.42;
+
+ rightHand.x=rightHandBase.x+14;
+ rightHand.y=rightHandBase.y-9;
+
+ setBlackLine();
+ mosquito.baseY=Math.max(80,Math.min(H*.26,120));
+}
+
+window.addEventListener('resize',resize);
+resize();
+
+function setBlackLine(){
+ const cx=rightHandBase.x+14;
+ const topY=rightHandBase.y-18;
+ const bottomY=rightHandBase.y+2;
+
+ fireLine.x=cx;
+ fireLine.y=(topY+bottomY)/2;
+ fireLine.x1=cx;
+ fireLine.y1=topY;
+ fireLine.x2=cx;
+ fireLine.y2=bottomY;
+ fireLine.tipX=cx;
+ fireLine.tipY=topY;
+}
+
+/* AIMING */
+
+function setAim(e){
+ const r=canvas.getBoundingClientRect();
+
+ aim.tx=Math.max(0,Math.min(W,e.clientX-r.left));
+ aim.ty=Math.max(0,Math.min(H,e.clientY-r.top));
+}
+
+canvas.addEventListener('pointerdown',e=>{
+ if(!gameStarted||paused||levelComplete)return;
+
+ isHolding=true;
+ hasFiredThisHold=false;
+
+ canvas.setPointerCapture(e.pointerId);
+ setAim(e);
+
+ statusEl.textContent='Holding... Release to FIRE';
+ hintEl.style.display='none';
+});
+
+canvas.addEventListener('pointermove',e=>{
+ if(isHolding)setAim(e);
+});
+
+function onRelease(){
+ if(!isHolding)return;
+
+ isHolding=false;
+ statusEl.textContent='Touch and Hold to Aim';
+
+ if(gameStarted&&!paused&&!levelComplete&&!hasFiredThisHold){
+  fireOneShot();
+  hasFiredThisHold=true;
+ }
+}
+
+canvas.addEventListener('pointerup',onRelease);
+canvas.addEventListener('pointercancel',onRelease);
+
+function fireOneShot(){
+ const sx=fireLine.tipX;
+ const sy=fireLine.tipY;
+
+ const angle=Math.atan2(aim.y-sy,aim.x-sx);
+
+ bullets.push({
+  x:sx,y:sy,
+  vx:Math.cos(angle)*860,
+  vy:Math.sin(angle)*860,
+  r:7,life:0,angle
+ });
+
+ spawnParticles(sx,sy,5,'#3b82f6');
+ shake=Math.max(shake,3);
+ playGun();
+}
+
+/* PARTICLES */
+
+function spawnParticles(x,y,count,color){
+ for(let i=0;i<count;i++){
+  const a=Math.random()*Math.PI*2;
+  const s=40+Math.random()*130;
+
+  particles.push({
+   x,y,
+   vx:Math.cos(a)*s,
+   vy:Math.sin(a)*s-40,
+   life:.5+Math.random()*.3,
+   r:2+Math.random()*3,
+   color
+  });
+ }
+}
+
+function showToast(t){
+ toastEl.textContent=t;
+ toastEl.style.transition='none';
+ toastEl.style.opacity='1';
+
+ requestAnimationFrame(()=>{
+  toastEl.style.transition='all .5s';
+  toastEl.style.opacity='0';
+ });
+}
+
+/* UPDATE */
+
+function update(dt){
+ if(!gameStarted||paused||levelComplete)return;
+
+ handLoopTime+=dt*9;
+
+ rightHand.x=fireLine.x;
+ rightHand.y=(rightHandBase.y-8)+Math.sin(handLoopTime)*6;
+
+ const speed=mosquito.baseSpeed+(level-1)*45;
+
+ mosquito.x+=speed*mosquito.dir*dt;
+ mosquito.wingPhase+=dt*30;
+ mosquito.bobPhase+=dt*3;
+ mosquito.y=mosquito.baseY+Math.sin(mosquito.bobPhase)*16;
+
+ if(mosquito.dir===1&&mosquito.x>W+70){
+  mosquito.x=-70;
+  if(Math.random()<.35)mosquito.dir=-1;
+  mosquito.baseY=80+Math.random()*(H*.3);
+ }
+
+ if(mosquito.dir===-1&&mosquito.x<-70){
+  mosquito.x=W+70;
+  if(Math.random()<.35)mosquito.dir=1;
+  mosquito.baseY=80+Math.random()*(H*.3);
+ }
+
+ aim.x+=(aim.tx-aim.x)*Math.min(1,dt*20);
+ aim.y+=(aim.ty-aim.y)*Math.min(1,dt*20);
+
+ const GRAVITY=520;
+
+ for(let i=bullets.length-1;i>=0;i--){
+  const b=bullets[i];
+
+  b.vy+=GRAVITY*dt;
+  b.x+=b.vx*dt;
+  b.y+=b.vy*dt;
+  b.life+=dt;
+  b.angle=Math.atan2(b.vy,b.vx);
+
+  if(b.x<-20||b.x>W+20||b.y>H+20||b.y<-20||b.life>3){
+   bullets.splice(i,1);
+   playHit();
+   continue;
+  }
+
+  if(Math.hypot(b.x-mosquito.x,b.y-mosquito.y)<28){
+   bullets.splice(i,1);
+
+   score+=10;
+   hitsInLevel++;
+
+   scoreEl.textContent=score;
+   hitsEl.textContent=hitsInLevel;
+
+   hitFlash=1;
+   shake=6;
+
+   spawnParticles(mosquito.x,mosquito.y,14,'#3b82f6');
+   spawnParticles(mosquito.x,mosquito.y,10,'#111');
+
+   showToast('SPLASH +10');
+   playMc();
+
+   if(hitsInLevel>=HITS_TO_COMPLETE){
+    showLevelComplete();
+   }
+  }
+ }
+
+ for(let i=particles.length-1;i>=0;i--){
+  const p=particles[i];
+
+  p.life-=dt;
+
+  if(p.life<=0){
+   particles.splice(i,1);
+   continue;
+  }
+
+  p.vy+=300*dt;
+  p.x+=p.vx*dt;
+  p.y+=p.vy*dt;
+ }
+
+ if(hitFlash>0)hitFlash-=dt*4;
+ if(shake>0)shake-=dt*30;
+ if(shake<0)shake=0;
+}
+
+/* LEVEL COMPLETE */
+
+function showLevelComplete(){
+ levelComplete=true;
+ paused=true;
+
+ stopBackground();
+
+ document.getElementById('completedLevel').textContent=level;
+ document.getElementById('levelOverlay').classList.add('show');
+
+ playModi();
+}
+
+/* DRAW */
+
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ ctx.save();
+
+ if(shake>0){
+  ctx.translate(
+   (Math.random()-.5)*shake,
+   (Math.random()-.5)*shake
+  );
+ }
+
+ ctx.strokeStyle='#111';
+ ctx.lineWidth=2;
+ ctx.beginPath();
+ ctx.moveTo(0,H-6);
+ ctx.lineTo(W,H-6);
+ ctx.stroke();
+
+ if(isHolding)drawInfinityLine();
+
+ drawBed3DAndAmit();
+
+ bullets.forEach(drawWaterDrop);
+
+ particles.forEach(p=>{
+  ctx.globalAlpha=Math.max(0,p.life/.8);
+  ctx.fillStyle=p.color;
+  ctx.beginPath();
+  ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+  ctx.fill();
+ });
+
+ ctx.globalAlpha=1;
+ drawMosquito();
+
+ ctx.restore();
+
+ if(hitFlash>0){
+  ctx.fillStyle='rgba(59,130,246,'+(hitFlash*.15)+')';
+  ctx.fillRect(0,0,W,H);
+ }
+}
+
+function drawInfinityLine(){
+ const sx=fireLine.tipX;
+ const sy=fireLine.tipY;
+ const dx=aim.x-sx;
+ const dy=aim.y-sy;
+ const len=Math.hypot(dx,dy)||1;
+
+ ctx.strokeStyle='rgba(59,130,246,.8)';
+ ctx.setLineDash([8,8]);
+ ctx.lineWidth=2.5;
+ ctx.beginPath();
+ ctx.moveTo(sx,sy);
+ ctx.lineTo(sx+dx/len*2000,sy+dy/len*2000);
+ ctx.stroke();
+ ctx.setLineDash([]);
+
+ ctx.fillStyle='#3b82f6';
+ ctx.beginPath();
+ ctx.arc(aim.x,aim.y,4,0,Math.PI*2);
+ ctx.fill();
+}
+
+function drawWaterDrop(b){
+ ctx.save();
+ ctx.translate(b.x,b.y);
+ ctx.rotate(b.angle+Math.PI/2);
+
+ const r=b.r;
+
+ ctx.fillStyle='#3b82f6';
+ ctx.strokeStyle='#1d4ed8';
+ ctx.lineWidth=1.5;
+
+ ctx.beginPath();
+ ctx.moveTo(0,-r*1.6);
+ ctx.bezierCurveTo(r*1.1,-r*.2,r*.9,r*.9,0,r*1.1);
+ ctx.bezierCurveTo(-r*.9,r*.9,-r*1.1,-r*.2,0,-r*1.6);
+ ctx.fill();
+ ctx.stroke();
+
+ ctx.fillStyle='rgba(255,255,255,.8)';
+ ctx.beginPath();
+ ctx.ellipse(-r*.3,r*.3,r*.22,r*.35,-.4,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.restore();
+}
+
+/* BED AND REAL FACE */
+
+function drawBed3DAndAmit(){
+ const bx=bed.x,by=bed.y,bw=bed.w,bh=bed.h,d=bed.depth;
+
+ ctx.fillStyle='rgba(0,0,0,.12)';
+ ctx.beginPath();
+ ctx.ellipse(bx+bw/2,by+bh+d+6,bw/2.2,8,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Mattress
+ ctx.fillStyle='#e5e7eb';
+ ctx.strokeStyle='#111';
+ ctx.lineWidth=3;
+
+ ctx.beginPath();
+ ctx.moveTo(bx,by);
+ ctx.lineTo(bx+bw,by);
+ ctx.lineTo(bx+bw,by+bh);
+ ctx.lineTo(bx,by+bh);
+ ctx.closePath();
+ ctx.fill();
+ ctx.stroke();
+
+ // Bed side
+ ctx.fillStyle='#9ca3af';
+ ctx.beginPath();
+ ctx.moveTo(bx,by+bh);
+ ctx.lineTo(bx+bw,by+bh);
+ ctx.lineTo(bx+bw,by+bh+d);
+ ctx.lineTo(bx,by+bh+d);
+ ctx.closePath();
+ ctx.fill();
+ ctx.stroke();
+
+ // Pillow
+ ctx.fillStyle='#2c3e50';
+ ctx.beginPath();
+ ctx.roundRect(bx+6,by+4,bw*.24,bh-8,6);
+ ctx.fill();
+ ctx.strokeStyle='#111';
+ ctx.lineWidth=2;
+ ctx.stroke();
+
+ ctx.fillStyle='#fff';
+ ctx.beginPath();
+ ctx.roundRect(bx+10,by+6,bw*.20,16,6);
+ ctx.fill();
+
+ // Bed headboard
+ ctx.fillStyle='#111';
+ ctx.fillRect(bx-8,by-34,12,bh+d+34);
+ ctx.strokeRect(bx-8,by-34,12,bh+d+34);
+
+ ctx.fillStyle='#fff';
+ ctx.beginPath();
+ ctx.roundRect(bx-10,by-38,52,10,4);
+ ctx.fill();
+ ctx.stroke();
+
+ // Legs
+ ctx.fillStyle='#111';
+ ctx.fillRect(bx+10,by+bh+d,8,10);
+ ctx.fillRect(bx+bw-18,by+bh+d,8,10);
+
+ // Body and arms
+ const neckX=head.x+head.r*.45;
+ const neckY=head.y+head.r*.55;
+ const hipX=rightHandBase.x;
+ const hipY=rightHandBase.y;
+
+ ctx.strokeStyle='#111';
+ ctx.lineWidth=6;
+ ctx.lineCap='round';
+
+ ctx.beginPath();
+ ctx.moveTo(neckX,neckY);
+ ctx.lineTo(hipX,hipY);
+ ctx.stroke();
+
+ ctx.beginPath();
+ ctx.moveTo(hipX,hipY);
+ ctx.lineTo(bx+bw*.86,by+bh*.30);
+ ctx.stroke();
+
+ ctx.beginPath();
+ ctx.moveTo(hipX,hipY);
+ ctx.lineTo(bx+bw*.88,by+bh*.72);
+ ctx.stroke();
+
+ const elbowX=bx+bw*.36;
+ const elbowY=by+bh*.60;
+
+ ctx.beginPath();
+ ctx.moveTo(neckX,neckY+6);
+ ctx.lineTo(elbowX,elbowY);
+ ctx.lineTo(rightHand.x,rightHand.y);
+ ctx.stroke();
+
+ // Gun / nozzle
+ ctx.strokeStyle='#000';
+ ctx.lineWidth=7;
+ ctx.beginPath();
+ ctx.moveTo(fireLine.x1,fireLine.y1);
+ ctx.lineTo(fireLine.x2,fireLine.y2);
+ ctx.stroke();
+
+ ctx.fillStyle='#000';
+ ctx.beginPath();
+ ctx.arc(fireLine.tipX,fireLine.tipY,3.5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.arc(rightHand.x,rightHand.y,5,0,Math.PI*2);
+ ctx.fill();
+
+ // FACE IMAGE
+ ctx.save();
+
+ ctx.beginPath();
+ ctx.ellipse(head.x,head.y,head.r*.94,head.r*1.08,0,0,Math.PI*2);
+ ctx.clip();
+
+ if(amitLoaded&&faceCanvas){
+  // Face fills the oval. Background has been removed.
+  ctx.drawImage(
+   faceCanvas,
+   0,0,
+   faceCanvas.width,faceCanvas.height,
+   head.x-head.r,
+   head.y-head.r*1.08,
+   head.r*2,
+   head.r*2.16
+  );
+ }else{
+  ctx.fillStyle='#fcd9b8';
+  ctx.fillRect(
+   head.x-head.r,
+   head.y-head.r,
+   head.r*2,
+   head.r*2
+  );
+ }
+
+ ctx.restore();
+
+ // Natural soft outline
+ ctx.strokeStyle='rgba(50,30,20,.55)';
+ ctx.lineWidth=1.5;
+ ctx.beginPath();
+ ctx.ellipse(head.x,head.y,head.r*.94,head.r*1.08,0,0,Math.PI*2);
+ ctx.stroke();
+
+ // Sleep indication
+ const t=Date.now()/500;
+ ctx.fillStyle='#111';
+ ctx.font='900 12px Arial';
+ ctx.fillText('Z',head.x+head.r+6,head.y-14+Math.sin(t)*2);
+ ctx.fillText('z',head.x+head.r+16,head.y-22+Math.cos(t)*2);
+}
+
+/* MOSQUITO */
+
+function drawMosquito(){
+ const x=mosquito.x;
+ const y=mosquito.y;
+ const flap=Math.sin(mosquito.wingPhase)*9;
+
+ ctx.fillStyle='rgba(180,180,180,.7)';
+ ctx.strokeStyle='#666';
+ ctx.lineWidth=1;
+
+ ctx.beginPath();
+ ctx.ellipse(x-6,y-12,12,4+flap*.2,-.6,0,Math.PI*2);
+ ctx.fill();
+ ctx.stroke();
+
+ ctx.beginPath();
+ ctx.ellipse(x+6,y-12,12,4-flap*.2,.6,0,Math.PI*2);
+ ctx.fill();
+ ctx.stroke();
+
+ ctx.strokeStyle='#111';
+ ctx.lineWidth=1.1;
+
+ for(let i=0;i<3;i++){
+  ctx.beginPath();
+  ctx.moveTo(x-4+i*4,y+4);
+  ctx.lineTo(x-8+i*4,y+10);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(x-4+i*4,y+4);
+  ctx.lineTo(x+2+i*4,y+10);
+  ctx.stroke();
+ }
+
+ ctx.fillStyle='#111';
+ ctx.beginPath();
+ ctx.ellipse(x,y,12,6,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle='#fff';
+ ctx.beginPath();
+ ctx.ellipse(x-2,y,2.5,5,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.ellipse(x+3,y,2.5,5,0,0,Math.PI*2);
+ ctx.fill();
+
+ const dir=mosquito.dir;
+
+ ctx.fillStyle='#111';
+ ctx.beginPath();
+ ctx.arc(x+dir*12,y-2,5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle='#e11d48';
+ ctx.beginPath();
+ ctx.arc(x+dir*14,y-3,1.8,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.strokeStyle='#111';
+ ctx.lineWidth=1.3;
+ ctx.beginPath();
+ ctx.moveTo(x+dir*17,y-1);
+ ctx.lineTo(x+dir*24,y+1);
+ ctx.stroke();
+
+ if(hitFlash>0){
+  ctx.strokeStyle='rgba(59,130,246,'+hitFlash+')';
+  ctx.lineWidth=3;
+  ctx.beginPath();
+  ctx.arc(x,y,26+(1-hitFlash)*16,0,Math.PI*2);
+  ctx.stroke();
+ }
+}
+
+/* GAME LOOP */
+
+function loop(ts){
+ if(!lastTime)lastTime=ts;
+
+ let dt=(ts-lastTime)/1000;
+ lastTime=ts;
+ dt=Math.min(dt,.033);
+
+ update(dt);
+ draw();
+
+ requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
+
+/* BUTTONS */
+
+const startOverlay=document.getElementById('startOverlay');
+const pauseOverlay=document.getElementById('pauseOverlay');
+const levelOverlay=document.getElementById('levelOverlay');
+
+function resetGame(){
+ stopAllMP3();
+ stopModi();
+
+ score=0;
+ level=1;
+ hitsInLevel=0;
+
+ scoreEl.textContent='0';
+ levelEl.textContent='1';
+ hitsEl.textContent='0';
+
+ bullets=[];
+ particles=[];
+ hitFlash=0;
+ shake=0;
+
+ mosquito.x=-70;
+ mosquito.dir=1;
+
+ aim.x=aim.tx=W/2;
+ aim.y=aim.ty=H*.35;
+
+ isH
